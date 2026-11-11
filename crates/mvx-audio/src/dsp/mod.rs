@@ -8,6 +8,8 @@ pub mod chain;
 pub mod deep_filter;
 pub mod dynamics;
 pub mod effects;
+pub mod formant_warper;
+pub mod source_filter;
 pub mod spectrum;
 pub mod utils;
 
@@ -21,6 +23,10 @@ pub use deep_filter::DeepFilterReducer;
 pub use dynamics::{Compressor, DownwardExpander, NoiseGate};
 #[allow(unused_imports)]
 pub use effects::{Chorus, Distortion, Humanizer, Reverb, RingMod, Robotizer};
+#[allow(unused_imports)]
+pub use formant_warper::FeminineTractShaper;
+#[allow(unused_imports)]
+pub use source_filter::SourceFilterVocoder;
 #[allow(unused_imports)]
 pub use spectrum::SpectrumAnalyzer;
 #[allow(unused_imports)]
