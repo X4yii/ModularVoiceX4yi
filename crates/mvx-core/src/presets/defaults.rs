@@ -138,9 +138,9 @@ pub fn builtin_presets() -> Vec<Preset> {
             id: PRESET_FEMALE.into(),
             name: "Voz femenina".into(),
             builtin: true,
-            pitch_semitones: 5.0,
-            formant_semitones: 3.6,
-            quality: Quality::Ultra,
+            pitch_semitones: 10.5,
+            formant_semitones: 4.0,
+            quality: Quality::High,
             filters: vec![
                 FilterConfig::NoiseReduction {
                     enabled: true,
@@ -148,26 +148,26 @@ pub fn builtin_presets() -> Vec<Preset> {
                 },
                 FilterConfig::HighPass {
                     enabled: true,
-                    cutoff_hz: 150.0,
+                    cutoff_hz: 180.0,
                 },
                 FilterConfig::Equalizer {
                     enabled: true,
-                    low_db: -3.5,
+                    low_db: -4.5,
                     mid_db: -2.0,
-                    high_db: 2.5,
+                    high_db: 3.0,
                 },
                 FilterConfig::Compressor {
                     enabled: true,
                     threshold_db: -18.0,
-                    ratio: 2.6,
-                    attack_ms: 10.0,
-                    release_ms: 90.0,
-                    makeup_db: 2.0,
+                    ratio: 2.8,
+                    attack_ms: 12.0,
+                    release_ms: 85.0,
+                    makeup_db: 2.5,
                 },
                 FilterConfig::Humanizer {
                     enabled: true,
-                    depth_cents: 8.0,
-                    rate_hz: 5.5,
+                    depth_cents: 6.0,
+                    rate_hz: 5.8,
                 },
                 FilterConfig::Gain {
                     enabled: true,

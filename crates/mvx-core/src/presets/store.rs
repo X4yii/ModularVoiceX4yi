@@ -5,7 +5,7 @@ use crate::presets::defaults::{builtin_presets, PRESET_NATURAL};
 use crate::presets::migrations::migrate_presets;
 use crate::presets::types::Preset;
 
-pub const PRESETS_VERSION: u32 = 6;
+pub const PRESETS_VERSION: u32 = 7;
 
 pub(crate) fn default_presets_version() -> u32 {
     PRESETS_VERSION
