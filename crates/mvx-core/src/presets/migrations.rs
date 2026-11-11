@@ -69,5 +69,16 @@ pub fn migrate_presets(store: &mut PresetStore, from: u32) {
             }
         }
     }
+
+    if from < 6 {
+        let refreshed = builtin_presets();
+        for preset in &mut store.presets {
+            if preset.builtin && preset.id == PRESET_FEMALE {
+                if let Some(updated) = refreshed.iter().find(|p| p.id == preset.id) {
+                    *preset = updated.clone();
+                }
+            }
+        }
+    }
 }
 

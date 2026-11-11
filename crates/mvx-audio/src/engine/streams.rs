@@ -266,7 +266,8 @@ impl Engine {
                             if avail >= target_prefill {
                                 data.neural_primed = true;
                             } else {
-                                data.processed[..chunk_frames].fill(0.0);
+                                data.processed[..chunk_frames]
+                                    .copy_from_slice(&data.pre_neural[..chunk_frames]);
                             }
                         } else if avail > max_prefill {
                             let excess = avail.saturating_sub(target_prefill);
@@ -276,8 +277,11 @@ impl Engine {
                         }
 
                         if data.neural_primed {
-                            for dst in data.processed[..chunk_frames].iter_mut() {
-                                *dst = neural_vc_out.pop().unwrap_or(0.0);
+                            for (dst, &fallback) in data.processed[..chunk_frames]
+                                .iter_mut()
+                                .zip(&data.pre_neural[..chunk_frames])
+                            {
+                                *dst = neural_vc_out.pop().unwrap_or(fallback);
                             }
                         }
 

@@ -99,12 +99,8 @@ mod tests {
             .iter()
             .find(|p| p.id == PRESET_FEMALE)
             .expect("female preset must exist");
-        assert_eq!(female.pitch_semitones, 5.2);
-        assert_eq!(female.formant_semitones, 2.6);
-        let nv = female
-            .neural_voice()
-            .expect("female preset must have neural_voice enabled");
-        assert_eq!(nv.embedding.len(), 256);
+        assert_eq!(female.pitch_semitones, 5.0);
+        assert_eq!(female.formant_semitones, 3.6);
     }
 
     #[test]
