@@ -101,6 +101,7 @@ pub fn resolve_path(input: &Path) -> PathBuf {
 }
 
 /// Decodes audio using ffmpeg and extracts duration, pitch F0, suggested pitch/formants, and spectral balance.
+#[allow(clippy::type_complexity, clippy::needless_range_loop)]
 pub fn analyze_audio_sample(path: &Path) -> Result<(f32, u32, f32, f32, f32, f32, f32, f32)> {
     let output = Command::new("ffmpeg")
         .args(["-v", "error", "-i"])

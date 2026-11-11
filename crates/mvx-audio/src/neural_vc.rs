@@ -164,6 +164,7 @@ impl NeuralVoiceConverter {
 
     /// Extracts embedding from 48000 Hz audio.
     pub fn extract_embedding_48k(&self, samples_48k: &[f32]) -> Result<Vec<f32>> {
+        self.downsampler.reset();
         let samples_22k = self.downsampler.resample(samples_48k, true);
         self.extract_embedding_22k(&samples_22k)
     }
@@ -181,6 +182,7 @@ impl NeuralVoiceConverter {
             return Ok(source_48k.to_vec());
         }
 
+        self.downsampler.reset();
         let src_22k = self.downsampler.resample(source_48k, true);
         let spec = self.compute_spectrogram(&src_22k)?;
         let num_frames = spec.nrows();
@@ -226,6 +228,7 @@ impl NeuralVoiceConverter {
             .copied()
             .collect();
 
+        self.upsampler.reset();
         let upsampled = self.upsampler.resample(&output_audio, true);
         Ok(upsampled)
     }
@@ -285,7 +288,9 @@ pub fn load_embedding(path: &Path) -> Result<Vec<f32>> {
 }
 
 const VC_RING_CAPACITY: usize = 65_536;
-const VC_CHUNK_SAMPLES: usize = 12_000; // 250 ms at 48 kHz
+const VC_WINDOW_SAMPLES: usize = 12_000; // 250 ms window at 48 kHz
+const VC_OVERLAP_SAMPLES: usize = 1_920; // 40 ms raised-cosine crossfade at 48 kHz
+pub const VC_HOP_SAMPLES: usize = VC_WINDOW_SAMPLES - VC_OVERLAP_SAMPLES; // 10_080 samples (210 ms)
 
 pub struct NeuralVoiceWorker {
     stop: Arc<AtomicBool>,
@@ -353,6 +358,40 @@ impl Drop for NeuralVoiceWorker {
     }
 }
 
+fn fit_window_length(samples: &[f32], target_len: usize, target_rms: f32) -> Vec<f32> {
+    if samples.is_empty() || target_len == 0 {
+        return vec![0.0; target_len];
+    }
+    let mut out = Vec::with_capacity(target_len);
+    let src_len = samples.len();
+    if src_len == target_len {
+        out.extend_from_slice(samples);
+    } else {
+        let scale = (src_len.saturating_sub(1)) as f32 / (target_len.saturating_sub(1).max(1)) as f32;
+        for i in 0..target_len {
+            let pos = i as f32 * scale;
+            let idx = (pos as usize).min(src_len - 1);
+            let next = (idx + 1).min(src_len - 1);
+            let frac = pos - idx as f32;
+            out.push(samples[idx] * (1.0 - frac) + samples[next] * frac);
+        }
+    }
+
+    // Match vocal energy smoothly to input RMS so voiced/unvoiced transitions stay natural
+    let mut sum_sq = 0.0f32;
+    for &s in &out {
+        sum_sq += s * s;
+    }
+    let out_rms = (sum_sq / target_len as f32).sqrt();
+    if out_rms > 1e-4 && target_rms > 1e-4 {
+        let gain = (target_rms / out_rms).clamp(0.4, 2.2);
+        for s in &mut out {
+            *s = (*s * gain).clamp(-0.98, 0.98);
+        }
+    }
+    out
+}
+
 fn run_neural_worker(
     converter: NeuralVoiceConverter,
     mut in_cons: Consumer<f32>,
@@ -361,51 +400,78 @@ fn run_neural_worker(
     tau: f32,
     stop: Arc<AtomicBool>,
 ) {
-    let mut in_buffer: Vec<f32> = Vec::with_capacity(VC_CHUNK_SAMPLES * 2);
+    let mut in_buffer: Vec<f32> = Vec::with_capacity(VC_WINDOW_SAMPLES * 2);
     let mut source_emb: Option<Vec<f32>> = None;
+    let mut emb_updates: usize = 0;
+    let mut overlap_tail = vec![0.0f32; VC_OVERLAP_SAMPLES];
+    let mut primed_overlap = false;
+
+    let mut fade_in = vec![0.0f32; VC_OVERLAP_SAMPLES];
+    for (i, w) in fade_in.iter_mut().enumerate() {
+        let phase = std::f32::consts::PI * (i as f32) / (VC_OVERLAP_SAMPLES as f32);
+        *w = 0.5 * (1.0 - phase.cos());
+    }
 
     while !stop.load(Ordering::Relaxed) {
         while let Ok(sample) = in_cons.pop() {
             in_buffer.push(sample);
         }
 
-        if in_buffer.len() >= VC_CHUNK_SAMPLES {
-            let chunk = in_buffer.drain(..VC_CHUNK_SAMPLES).collect::<Vec<f32>>();
+        if in_buffer.len() >= VC_WINDOW_SAMPLES {
+            let window: Vec<f32> = in_buffer[..VC_WINDOW_SAMPLES].to_vec();
+            in_buffer.drain(..VC_HOP_SAMPLES);
 
             let mut sum_sq = 0.0f32;
-            for &s in &chunk {
+            for &s in &window {
                 sum_sq += s * s;
             }
-            let rms = (sum_sq / chunk.len() as f32).sqrt();
+            let rms = (sum_sq / window.len() as f32).sqrt();
 
-            if rms > 0.02 {
-                if source_emb.is_none() {
-                    if let Ok(emb) = converter.extract_embedding_48k(&chunk) {
-                        source_emb = Some(emb);
+            let processed_window = if rms > 0.012 {
+                if source_emb.is_none() || (emb_updates < 10 && rms > 0.028) {
+                    if let Ok(emb) = converter.extract_embedding_48k(&window) {
+                        if let Some(prev) = source_emb.as_mut() {
+                            for (p, &n) in prev.iter_mut().zip(emb.iter()) {
+                                *p = *p * 0.82 + n * 0.18;
+                            }
+                        } else {
+                            source_emb = Some(emb);
+                        }
+                        emb_updates += 1;
                     }
                 }
 
                 let src = source_emb.as_ref().unwrap_or(&target_emb);
-                match converter.convert_voice_48k(&chunk, src, &target_emb, tau) {
-                    Ok(converted) => {
-                        for s in converted {
-                            let _ = out_prod.push(s);
-                        }
-                    }
+                match converter.convert_voice_48k(&window, src, &target_emb, tau) {
+                    Ok(converted) => fit_window_length(&converted, VC_WINDOW_SAMPLES, rms),
                     Err(e) => {
                         tracing::warn!("error en inferencia de conversion de voz: {e}");
-                        for s in chunk {
-                            let _ = out_prod.push(s);
-                        }
+                        window
                     }
                 }
             } else {
-                for s in chunk {
-                    let _ = out_prod.push(s);
+                window
+            };
+
+            let mut hop_out = Vec::with_capacity(VC_HOP_SAMPLES);
+            if primed_overlap {
+                for i in 0..VC_OVERLAP_SAMPLES {
+                    let fi = fade_in[i];
+                    let fo = 1.0 - fi;
+                    hop_out.push(overlap_tail[i] * fo + processed_window[i] * fi);
                 }
+            } else {
+                hop_out.extend_from_slice(&processed_window[..VC_OVERLAP_SAMPLES]);
+                primed_overlap = true;
+            }
+            hop_out.extend_from_slice(&processed_window[VC_OVERLAP_SAMPLES..VC_HOP_SAMPLES]);
+            overlap_tail.copy_from_slice(&processed_window[VC_HOP_SAMPLES..VC_WINDOW_SAMPLES]);
+
+            for s in hop_out {
+                let _ = out_prod.push(s);
             }
         } else {
-            thread::sleep(Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(5));
         }
     }
 }

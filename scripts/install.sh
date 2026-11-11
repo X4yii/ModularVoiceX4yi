@@ -256,20 +256,16 @@ for b in mvxd mvx mvx-tray; do
 done
 run ln -sfn mvx "$BIN/mxv"
 
-# Asegurar que $BIN este en PATH en el perfil de shell del usuario
+# Asegurar que $BIN este en PATH en todos los perfiles de shell del usuario
 ensure_path() {
-    case ":$PATH:" in
-        *":$BIN:"*) return 0 ;;
-    esac
-    info "Configurando $BIN en el PATH del usuario"
     local line="export PATH=\"$BIN:\$PATH\""
-    for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
+    for rc in "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.zshrc" "$HOME/.profile"; do
         if [ -f "$rc" ] && ! grep -qF "$BIN" "$rc" 2>/dev/null; then
             if [ "$DRY_RUN" -eq 1 ]; then
                 echo "[dry-run] agregar '$line' en $rc"
             else
                 printf '\n# MVX\n%s\n' "$line" >> "$rc"
-                info "Agregado a $rc"
+                info "PATH agregado a $rc"
             fi
         fi
     done
@@ -278,8 +274,8 @@ ensure_path() {
         if [ "$DRY_RUN" -eq 1 ]; then
             echo "[dry-run] agregar fish_add_path $BIN en $fish_cfg"
         else
-            printf '\n# MVX\nfish_add_path %s\n' "$BIN" >> "$fish_cfg"
-            info "Agregado a $fish_cfg"
+            printf '\n# MVX\nfish_add_path -g %s\n' "$BIN" >> "$fish_cfg"
+            info "PATH agregado a $fish_cfg"
         fi
     fi
 }
