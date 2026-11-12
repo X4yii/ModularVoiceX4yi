@@ -99,8 +99,8 @@ mod tests {
             .iter()
             .find(|p| p.id == PRESET_FEMALE)
             .expect("female preset must exist");
-        assert_eq!(female.pitch_semitones, 9.2);
-        assert_eq!(female.formant_semitones, 3.4);
+        assert_eq!(female.pitch_semitones, 8.8);
+        assert_eq!(female.formant_semitones, 3.2);
     }
 
     #[test]

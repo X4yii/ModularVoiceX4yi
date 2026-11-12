@@ -2,7 +2,7 @@ pub const SAMPLE_RATE: f32 = 48_000.0;
 pub const MAX_CHUNK: usize = 8_192;
 pub const CONTROL_SMOOTH_SECONDS: f32 = 0.025;
 pub const GAIN_SMOOTH_SECONDS: f32 = 0.020;
-pub const TONALITY_LIMIT: f32 = 4_800.0 / 48_000.0;
+pub const TONALITY_LIMIT: f32 = 9_600.0 / 48_000.0;
 pub const LN10_OVER_20: f32 = std::f32::consts::LN_10 / 20.0;
 pub const TWENTY_OVER_LN10: f32 = 20.0 / std::f32::consts::LN_10;
 

@@ -10,7 +10,6 @@ use crate::dsp::deep_filter::DeepFilterReducer;
 use crate::dsp::dynamics::{Compressor, DownwardExpander, NoiseGate};
 use crate::dsp::effects::{Chorus, Distortion, Humanizer, Reverb, RingMod, Robotizer};
 use crate::dsp::formant_warper::FeminineTractShaper;
-use crate::dsp::source_filter::SourceFilterVocoder;
 use crate::dsp::spectrum::SpectrumAnalyzer;
 use crate::dsp::utils::*;
 
@@ -75,7 +74,6 @@ pub struct DspChain {
     pub distortion: Option<Distortion>,
     pub reverb: Option<Reverb>,
     pub humanizer: Option<Humanizer>,
-    pub source_filter: Option<SourceFilterVocoder>,
     pub tract_shaper: Option<FeminineTractShaper>,
     pub subsonic_filter: Biquad,
     pub noise_expander: DownwardExpander,
@@ -88,7 +86,7 @@ impl DspChain {
         let block = params.quality.block_size();
         let interval = params.quality.interval();
         let mut stretch = Stretch::new(1, block, interval);
-        stretch.signalsmith_stretch_set_formant_base(135.0 / SAMPLE_RATE);
+        stretch.signalsmith_stretch_set_formant_base(180.0 / SAMPLE_RATE);
         stretch.set_transpose_factor_semitones(params.pitch_semitones, Some(TONALITY_LIMIT));
         stretch.set_formant_factor_semitones(params.formant_semitones, true);
 
@@ -194,15 +192,6 @@ impl DspChain {
             .map(|p| p.id.as_str() == mvx_core::PRESET_FEMALE)
             .unwrap_or(false);
 
-        let source_filter = if is_female {
-            let mut vocoder = SourceFilterVocoder::new();
-            let target_f0 = 120.0 * 2.0f32.powf(params.pitch_semitones / 12.0);
-            vocoder.set_target_pitch(target_f0);
-            Some(vocoder)
-        } else {
-            None
-        };
-
         let tract_shaper = if is_female {
             Some(FeminineTractShaper::new())
         } else {
@@ -243,7 +232,6 @@ impl DspChain {
             distortion,
             reverb,
             humanizer,
-            source_filter,
             tract_shaper,
             subsonic_filter: Biquad::high_pass(85.0, SAMPLE_RATE, 0.707),
             noise_expander: DownwardExpander::new(-38.0, 3.0, 1.5, 60.0, 40.0, SAMPLE_RATE),
@@ -314,15 +302,10 @@ impl DspChain {
 
         let is_female = preset.id == mvx_core::PRESET_FEMALE;
         if is_female {
-            let mut vocoder = self.source_filter.take().unwrap_or_default();
-            let target_f0 = 120.0 * 2.0f32.powf(preset.pitch_semitones / 12.0);
-            vocoder.set_target_pitch(target_f0);
-            self.source_filter = Some(vocoder);
             if self.tract_shaper.is_none() {
                 self.tract_shaper = Some(FeminineTractShaper::new());
             }
         } else {
-            self.source_filter = None;
             self.tract_shaper = None;
         }
     }
@@ -462,12 +445,7 @@ impl DspChain {
                 self.pitch_out[..len].copy_from_slice(&self.scratch[..len]);
             }
 
-            // 4b. Deconstrucción Source-Filter & Pulso Glótico Femenino Suave (LF-Model + Aspiración)
-            if let Some(vocoder) = self.source_filter.as_mut() {
-                vocoder.process(&mut self.pitch_out[..len]);
-            }
-
-            // 4c. Remodelado No-Lineal de Formantes y Brillo Aéreo
+            // 4b. Remodelado No-Lineal de Formantes, Calidez Glótica y Brillo Aéreo Femenino
             if let Some(shaper) = self.tract_shaper.as_mut() {
                 shaper.process_buffer(&mut self.pitch_out[..len]);
             }
@@ -656,10 +634,6 @@ impl DspChain {
                     .process(&self.scratch[..len], &mut output[pos..pos + len]);
             } else {
                 output[pos..pos + len].copy_from_slice(&self.scratch[..len]);
-            }
-
-            if let Some(vocoder) = self.source_filter.as_mut() {
-                vocoder.process(&mut output[pos..pos + len]);
             }
 
             if let Some(shaper) = self.tract_shaper.as_mut() {

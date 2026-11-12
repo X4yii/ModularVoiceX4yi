@@ -70,7 +70,7 @@ pub fn migrate_presets(store: &mut PresetStore, from: u32) {
         }
     }
 
-    if from < 8 {
+    if from < 9 {
         let refreshed = builtin_presets();
         for preset in &mut store.presets {
             if preset.builtin && preset.id == PRESET_FEMALE {

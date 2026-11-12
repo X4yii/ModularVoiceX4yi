@@ -9,7 +9,6 @@ pub mod deep_filter;
 pub mod dynamics;
 pub mod effects;
 pub mod formant_warper;
-pub mod source_filter;
 pub mod spectrum;
 pub mod utils;
 
@@ -25,8 +24,6 @@ pub use dynamics::{Compressor, DownwardExpander, NoiseGate};
 pub use effects::{Chorus, Distortion, Humanizer, Reverb, RingMod, Robotizer};
 #[allow(unused_imports)]
 pub use formant_warper::FeminineTractShaper;
-#[allow(unused_imports)]
-pub use source_filter::SourceFilterVocoder;
 #[allow(unused_imports)]
 pub use spectrum::SpectrumAnalyzer;
 #[allow(unused_imports)]
@@ -370,5 +367,62 @@ mod tests {
                 .expect("Failed to parse tone_color.onnx");
             println!("Loaded tone_color: inputs={}", model.inputs.len());
         }
+    }
+
+    #[test]
+    fn female_preset_processes_silence_and_speech_cleanly() {
+        let female = mvx_core::builtin_presets()
+            .into_iter()
+            .find(|p| p.id == mvx_core::PRESET_FEMALE)
+            .expect("female preset exists");
+
+        let mut chain = DspChain::new(DspParams {
+            pitch_semitones: female.pitch_semitones,
+            formant_semitones: female.formant_semitones,
+            quality: female.quality,
+            noise_reduction: female.noise_reduction(),
+            speaker_gate: None,
+            speaker_lookahead_ms: Arc::new(AtomicU32::new(0)),
+            gain_db: Arc::new(AtomicU32::new(0.0f32.to_bits())),
+            mute: Arc::new(AtomicBool::new(false)),
+            pitch_control: Arc::new(AtomicU32::new(female.pitch_semitones.to_bits())),
+            formant_control: Arc::new(AtomicU32::new(female.formant_semitones.to_bits())),
+            noise_strength: Arc::new(AtomicU32::new(0.75f32.to_bits())),
+            noise_enabled: Arc::new(AtomicBool::new(true)),
+            bypass: Arc::new(AtomicBool::new(false)),
+            preset: Some(female),
+        })
+        .unwrap();
+
+        // 1. Silence must stay truly silent (no self-oscillation / DC buzz)
+        let silence = vec![0.0f32; 256];
+        let mut out = vec![0.0f32; 256];
+        for _ in 0..40 {
+            chain.process(&silence, &mut out);
+        }
+        let max_silence = out.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
+        assert!(
+            max_silence < 1e-4,
+            "silence produced spurious noise/buzz: {max_silence}"
+        );
+
+        // 2. Voiced speech simulation (120 Hz + harmonics) must be finite and non-clipping
+        let mut speech = vec![0.0f32; 256];
+        let mut peak = 0.0f32;
+        for block in 0..40 {
+            for (i, s) in speech.iter_mut().enumerate() {
+                let t = (block * 256 + i) as f32 / SAMPLE_RATE;
+                *s = 0.25 * (2.0 * std::f32::consts::PI * 120.0 * t).sin()
+                    + 0.12 * (2.0 * std::f32::consts::PI * 240.0 * t).sin()
+                    + 0.06 * (2.0 * std::f32::consts::PI * 480.0 * t).sin();
+            }
+            chain.process(&speech, &mut out);
+            for &v in &out {
+                assert!(v.is_finite());
+                assert!(v.abs() <= 1.0);
+                peak = peak.max(v.abs());
+            }
+        }
+        assert!(peak > 0.05, "female voice output was unexpectedly quiet: {peak}");
     }
 }

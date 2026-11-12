@@ -1,17 +1,20 @@
 use crate::dsp::biquad::Biquad;
 use crate::dsp::utils::SAMPLE_RATE;
 
-/// Non-linear formant and female vocal tract shaper.
-/// Unlike uniform pitch-shifters, the human vocal tract has different area ratios
-/// across the pharynx, oral cavity and lips:
-/// - F1 (vowel height, 300-800 Hz) shifts ~12%
-/// - F2 (tongue position, 800-2200 Hz) shifts ~20%
-/// - F3 & F4 (identity & female brightness, 2500-5000 Hz) shift ~30%
+/// Non-linear formant and female vocal tract shaper (~25-year-old soft timbre).
+/// Models the spectral tilt and anatomical resonances of a shorter female vocal
+/// tract (~14.3 cm) with gentle glottal closure (H1 warmth > H2 chest buzz),
+/// removing residual male pharyngeal boxiness and STFT phase-vocoder harshness
+/// without introducing synthetic oscillators or latency.
 pub struct FeminineTractShaper {
-    pharynx_cut: Biquad,   // Attenuates male deep pharyngeal resonance (450-650 Hz)
-    f2_boost: Biquad,      // Boosts female F2 presence (1600-2000 Hz)
-    f3_f4_clarity: Biquad, // Female vocal tract brightness (3200 Hz, Q=1.2)
-    air_sheen: Biquad,     // Soft feminine breath air (8500 Hz high shelf)
+    sub_cut: Biquad,     // Attenuates residual male chest fundamentals (< 135 Hz)
+    h1_warmth: Biquad,   // Enhances soft female H1 fundamental warmth (225 Hz)
+    pharynx_cut: Biquad, // Cuts shifted male pharyngeal boxiness (490 Hz)
+    nasal_cut: Biquad,   // Reduces phase-vocoder modulator honk (1150 Hz)
+    f2_boost: Biquad,    // Boosts female F2 lingual articulation (2050 Hz)
+    f3_clarity: Biquad,  // Enhances female F3 tract brightness (3300 Hz)
+    fft_deharsh: Biquad, // Softens metallic STFT upper-mid harshness (6200 Hz)
+    air_sheen: Biquad,   // Gentle high-frequency breath air (9500 Hz)
     enabled: bool,
 }
 
@@ -24,14 +27,14 @@ impl Default for FeminineTractShaper {
 impl FeminineTractShaper {
     pub fn new() -> Self {
         Self {
-            // Cut 550 Hz male hollow boxiness by 2.5 dB
-            pharynx_cut: Biquad::peaking_eq(550.0, SAMPLE_RATE, -2.5, 1.4),
-            // Boost female F2 resonance (1800 Hz) by 1.8 dB
-            f2_boost: Biquad::peaking_eq(1800.0, SAMPLE_RATE, 1.8, 1.2),
-            // Enhance female vocal tract F3/F4 articulation (3400 Hz) by 2.2 dB
-            f3_f4_clarity: Biquad::peaking_eq(3400.0, SAMPLE_RATE, 2.2, 1.1),
-            // Soft high-frequency air sheen at 9 kHz (+1.5 dB)
-            air_sheen: Biquad::high_shelf(9000.0, SAMPLE_RATE, 1.5),
+            sub_cut: Biquad::high_pass(135.0, SAMPLE_RATE, 0.707),
+            h1_warmth: Biquad::peaking_eq(225.0, SAMPLE_RATE, 2.0, 1.1),
+            pharynx_cut: Biquad::peaking_eq(490.0, SAMPLE_RATE, -3.5, 1.1),
+            nasal_cut: Biquad::peaking_eq(1150.0, SAMPLE_RATE, -1.8, 1.3),
+            f2_boost: Biquad::peaking_eq(2050.0, SAMPLE_RATE, 2.0, 1.1),
+            f3_clarity: Biquad::peaking_eq(3300.0, SAMPLE_RATE, 2.2, 1.1),
+            fft_deharsh: Biquad::peaking_eq(6200.0, SAMPLE_RATE, -2.0, 1.0),
+            air_sheen: Biquad::high_shelf(9500.0, SAMPLE_RATE, 1.2),
             enabled: true,
         }
     }
@@ -46,10 +49,14 @@ impl FeminineTractShaper {
         if !self.enabled {
             return sample;
         }
-        let s1 = self.pharynx_cut.process(sample);
-        let s2 = self.f2_boost.process(s1);
-        let s3 = self.f3_f4_clarity.process(s2);
-        self.air_sheen.process(s3)
+        let s = self.sub_cut.process(sample);
+        let s = self.h1_warmth.process(s);
+        let s = self.pharynx_cut.process(s);
+        let s = self.nasal_cut.process(s);
+        let s = self.f2_boost.process(s);
+        let s = self.f3_clarity.process(s);
+        let s = self.fft_deharsh.process(s);
+        self.air_sheen.process(s)
     }
 
     pub fn process_buffer(&mut self, samples: &mut [f32]) {
@@ -76,4 +83,3 @@ mod tests {
         }
     }
 }
-
